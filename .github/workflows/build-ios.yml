@@ -1,0 +1,91 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: # Позволяет запускать вручную
+
+jobs:
+  build-ios:
+    runs-on: macos-13 # Используем macOS runner от GitHub
+
+    steps:
+    # 1. Получаем код
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    # 2. Устанавливаем Python
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.10' # Kivy-ios лучше работает со стабильными версиями
+
+    # 3. Устанавливаем зависимости для сборки
+    - name: Install Dependencies
+      run: |
+        brew install autoconf automake libtool pkg-config
+        pip install cython==0.29.36 buildozer kivy-ios
+
+    # 4. Настраиваем окружение
+    - name: Setup Environment
+      run: |
+        export PATH=$PATH:$HOME/Library/Python/3.10/bin
+        echo "$HOME/Library/Python/3.10/bin" >> $GITHUB_PATH
+
+    # 5. Сборка через Buildozer
+    - name: Build with Buildozer
+      run: |
+        # Инициализация если нет spec файла (на всякий случай)
+        if [ ! -f buildozer.spec ]; then
+          buildozer init
+        fi
+        
+        # Запускаем сборку
+        # -v включает подробные логи
+        buildozer -v ios debug
+        
+      env:
+        CI: true
+
+    # 6. Поиск результата
+    - name: Find Build Output
+      run: |
+        echo "🔍 Searching for compiled app..."
+        # Buildozer обычно кладет результат в bin/ или .buildozer/
+        find . -name "*.app" -type d
+        find . -name "*.ipa" -type f
+        
+        # Создаем папку для артефактов
+        mkdir -p output
+
+    # 7. Упаковка в IPA (если buildozer не создал сам)
+    - name: Package into IPA
+      run: |
+        # Ищем папку .app
+        APP_PATH=$(find . -name "*.app" -type d | head -n 1)
+        
+        if [ -z "$APP_PATH" ]; then
+          echo "❌ Error: No .app folder found!"
+          exit 1
+        fi
+        
+        echo "✅ Found app at: $APP_PATH"
+        
+        # IPA - это просто zip архив с папкой Payload внутри
+        mkdir -p output/Payload
+        cp -R "$APP_PATH" output/Payload/
+        
+        cd output
+        zip -r ../MyApp-Unsigned.ipa Payload/
+        cd ..
+        
+        echo "✅ IPA created: MyApp-Unsigned.ipa"
+        ls -lh MyApp-Unsigned.ipa
+
+    # 8. Загрузка файла
+    - name: Upload IPA Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Unsigned-iOS-App
+        path: MyApp-Unsigned.ipa
+        retention-days: 14
